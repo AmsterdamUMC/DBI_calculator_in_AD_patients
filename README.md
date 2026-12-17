@@ -8,7 +8,7 @@ Patient, medication, ATC code, daily dose, minimum effective dose, eligibility
 Identify medications contributing to DBI
 
 **3. calculate medication-level DBI**
-\(\displaystyle DBI_i=\frac{D_i}{D_i+\delta_i}\)
+$DBI_i=\frac{D_i}{D_i+\delta_i}$
 
 **4. Calculate patient-level DBI**
 \(\displaystyle DBI_{\mathrm{patient}}=\sum_i DBI_i\)
