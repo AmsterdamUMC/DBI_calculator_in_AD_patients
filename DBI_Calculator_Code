@@ -1,0 +1,440 @@
+
+
+from pathlib import Path
+import logging
+
+import pandas as pd
+import numpy as np
+
+
+# ------------------------------
+# 1. CONFIGURATION
+# ------------------------------
+
+INPUT_FILE = Path("data/output/prepared_medication_data.csv")
+
+OUTPUT_DIR = Path("data/output")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+MEDICATION_OUTPUT = OUTPUT_DIR / "medication_level_dbi.csv"
+PATIENT_OUTPUT = OUTPUT_DIR / "patient_level_dbi.csv"
+SUMMARY_OUTPUT = OUTPUT_DIR / "dbi_summary.csv"
+
+# Set to True if medication start/end dates are available and
+# should be used to calculate daily concurrent DBI.
+USE_DATE_BASED_CALCULATION = True
+
+# Required input column names
+PATIENT_COL = "patient_id"
+MEDICATION_COL = "medication_id"
+DOSE_COL = "daily_dose"
+DELTA_COL = "minimum_effective_dose"
+ELIGIBILITY_COL = "eligible_for_dbi"
+
+START_DATE_COL = "start_date"
+END_DATE_COL = "end_date"
+
+
+# -----------
+# 2. LOGGING
+# -----------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+
+logger = logging.getLogger(__name__)
+
+
+# -------------------------
+# 3. LOAD AND VALIDATE DATA
+# -------------------------
+
+def load_data(file_path):
+
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Input file not found: {file_path}"
+        )
+
+    df = pd.read_csv(file_path)
+
+    required = [
+        PATIENT_COL,
+        MEDICATION_COL,
+        DOSE_COL,
+        DELTA_COL,
+        ELIGIBILITY_COL
+    ]
+
+    missing = [
+        col for col in required
+        if col not in df.columns
+    ]
+
+    if missing:
+        raise ValueError(
+            f"Missing required columns: {missing}"
+        )
+
+    return df
+
+
+# -----------------------------
+# 4. STANDARDISE NUMERIC FIELDS
+# -----------------------------
+
+def prepare_numeric_fields(df):
+
+    df = df.copy()
+
+    df[DOSE_COL] = pd.to_numeric(
+        df[DOSE_COL],
+        errors="coerce"
+    )
+
+    df[DELTA_COL] = pd.to_numeric(
+        df[DELTA_COL],
+        errors="coerce"
+    )
+
+    return df
+
+
+# --------------------------------
+# 5. IDENTIFY ELIGIBLE MEDICATIONS
+# --------------------------------
+
+def identify_eligible_medications(df):
+
+    df = df.copy()
+
+    # Eligibility must be supplied by a reviewed reference.
+    # Do not infer eligibility from missing or invalid dose values.
+
+    if df[ELIGIBILITY_COL].dtype != bool:
+        eligibility_map = {
+            "true": True,
+            "false": False,
+            "1": True,
+            "0": False,
+            "yes": True,
+            "no": False
+        }
+
+        df[ELIGIBILITY_COL] = (
+            df[ELIGIBILITY_COL]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            .map(eligibility_map)
+        )
+
+    unknown = df[ELIGIBILITY_COL].isna().sum()
+
+    if unknown:
+        logger.warning(
+            "%s records have unknown eligibility and will be excluded.",
+            unknown
+        )
+
+    eligible = df[
+        df[ELIGIBILITY_COL].eq(True)
+    ].copy()
+
+    logger.info(
+        "%s eligible medication records identified.",
+        len(eligible)
+    )
+
+    return eligible
+
+
+# ---------------------------------
+# 6. CALCULATE MEDICATION-LEVEL DBI
+# ---------------------------------
+
+def calculate_medication_dbi(df):
+
+    df = df.copy()
+
+    valid_dose = (
+        df[DOSE_COL].notna()
+        & df[DELTA_COL].notna()
+        & (df[DOSE_COL] >= 0)
+        & (df[DELTA_COL] > 0)
+    )
+
+    df["DBI_status"] = "Invalid or missing dose information"
+
+    df.loc[valid_dose, "DBI_status"] = "Calculated"
+
+    df["medication_DBI"] = np.nan
+
+    df.loc[valid_dose, "medication_DBI"] = (
+        df.loc[valid_dose, DOSE_COL]
+        /
+        (
+            df.loc[valid_dose, DOSE_COL]
+            + df.loc[valid_dose, DELTA_COL]
+        )
+    )
+
+    logger.info(
+        "%s medication records have valid DBI calculations.",
+        valid_dose.sum()
+    )
+
+    return df
+
+
+# -------------------------------------------------
+# 7. CALCULATE PATIENT DBI WITHOUT DATE INFORMATION
+# -------------------------------------------------
+
+def calculate_patient_dbi_simple(df):
+
+    # This function is appropriate only when the input rows
+    # already represent concurrent medication exposure.
+
+    patient_dbi = (
+        df.groupby(PATIENT_COL)["medication_DBI"]
+        .sum(min_count=1)
+        .reset_index(name="patient_DBI")
+    )
+
+    return patient_dbi
+
+
+# ------------------------------------------
+# 8. CALCULATE DAILY PATIENT DBI USING DATES
+# ------------------------------------------
+
+def calculate_daily_patient_dbi(df):
+
+    required_dates = [
+        START_DATE_COL,
+        END_DATE_COL
+    ]
+
+    missing = [
+        col for col in required_dates
+        if col not in df.columns
+    ]
+
+    if missing:
+        raise ValueError(
+            f"Date-based calculation requires: {missing}"
+        )
+
+    df = df.copy()
+
+    df[START_DATE_COL] = pd.to_datetime(
+        df[START_DATE_COL],
+        errors="coerce"
+    )
+
+    df[END_DATE_COL] = pd.to_datetime(
+        df[END_DATE_COL],
+        errors="coerce"
+    )
+
+    if df[START_DATE_COL].isna().any():
+        raise ValueError(
+            "Some medication records have missing or invalid start dates."
+        )
+
+    if df[END_DATE_COL].isna().any():
+        raise ValueError(
+            "Some medication records have missing or invalid end dates."
+        )
+
+    if (df[END_DATE_COL] < df[START_DATE_COL]).any():
+        raise ValueError(
+            "Some medication end dates precede their start dates."
+        )
+
+    records = []
+
+    for patient_id, group in df.groupby(PATIENT_COL):
+
+        first_date = group[START_DATE_COL].min()
+        last_date = group[END_DATE_COL].max()
+
+        dates = pd.date_range(
+            first_date,
+            last_date,
+            freq="D"
+        )
+
+        for date in dates:
+
+            active = group[
+                (group[START_DATE_COL] <= date)
+                & (group[END_DATE_COL] >= date)
+            ]
+
+            # Do not interpret an entirely missing daily DBI
+            # as zero if active medication records have invalid
+            # dose information.
+            if active.empty:
+                daily_dbi = 0.0
+                status = "No active eligible medication"
+
+            elif active["medication_DBI"].isna().any():
+                daily_dbi = np.nan
+                status = "Incomplete medication DBI information"
+
+            else:
+                daily_dbi = active["medication_DBI"].sum()
+                status = "Calculated"
+
+            records.append({
+                PATIENT_COL: patient_id,
+                "date": date,
+                "patient_DBI": daily_dbi,
+                "daily_status": status
+            })
+
+    return pd.DataFrame(records)
+
+
+# ------------------------------
+# 9. SUMMARISE PATIENT-LEVEL DBI
+# ------------------------------
+
+def summarise_patient_dbi(daily_data):
+
+    summaries = []
+
+    for patient_id, group in daily_data.groupby(PATIENT_COL):
+
+        values = group["patient_DBI"].dropna()
+
+        if values.empty:
+            summaries.append({
+                PATIENT_COL: patient_id,
+                "Maximum_DBI": np.nan,
+                "Mean_DBI": np.nan,
+                "Minimum_DBI": np.nan,
+                "Number_of_Days_Observed": len(group),
+                "Number_of_Days_with_valid_DBI": 0
+            })
+            continue
+
+        summaries.append({
+            PATIENT_COL: patient_id,
+            "Maximum_DBI": values.max(),
+            "Mean_DBI": values.mean(),
+            "Minimum_DBI": values.min(),
+            "Number_of_Days_Observed": len(group),
+            "Number_of_Days_with_valid_DBI": len(values)
+        })
+
+    return pd.DataFrame(summaries)
+
+
+# ----------------
+# 10. CLASSIFY DBI
+# ----------------
+
+def classify_dbi(value):
+
+    if pd.isna(value):
+        return "Not available"
+
+    if value == 0:
+        return "No exposure"
+
+    if value < 1:
+        return "Low"
+
+    if value < 2:
+        return "Moderate"
+
+    return "High"
+
+
+def add_dbi_categories(df):
+
+    df = df.copy()
+
+    for column in [
+        "Maximum_DBI",
+        "Mean_DBI",
+        "Minimum_DBI"
+    ]:
+
+        if column in df.columns:
+
+            df[f"{column}_Category"] = (
+                df[column].apply(classify_dbi)
+            )
+
+    return df
+
+
+# -----------------
+# 11. MAIN PIPELINE
+# -----------------
+
+def main():
+
+    print("\n" + "=" * 65)
+    print("DRUG BURDEN INDEX CALCULATION")
+    print("=" * 65)
+
+    # Load and prepare records.
+    df = load_data(INPUT_FILE)
+    df = prepare_numeric_fields(df)
+
+    # Identify eligible medication records.
+    eligible = identify_eligible_medications(df)
+
+    # Calculate medication-level DBI.
+    medication_dbi = calculate_medication_dbi(eligible)
+
+    medication_dbi.to_csv(
+        MEDICATION_OUTPUT,
+        index=False
+    )
+
+    # Calculate patient-level DBI.
+    if USE_DATE_BASED_CALCULATION:
+
+        daily_dbi = calculate_daily_patient_dbi(
+            medication_dbi
+        )
+
+        patient_summary = summarise_patient_dbi(
+            daily_dbi
+        )
+
+        daily_dbi.to_csv(
+            OUTPUT_DIR / "daily_patient_dbi.csv",
+            index=False
+        )
+
+    else:
+
+        patient_summary = calculate_patient_dbi_simple(
+            medication_dbi
+        )
+
+    patient_summary = add_dbi_categories(
+        patient_summary
+    )
+
+    patient_summary.to_csv(
+        PATIENT_OUTPUT,
+        index=False
+    )
+
+    print("\nCalculation completed.")
+    print(f"Medication-level output: {MEDICATION_OUTPUT}")
+    print(f"Patient-level output: {PATIENT_OUTPUT}")
+
+
+if __name__ == "__main__":
+    main()
