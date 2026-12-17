@@ -1,5 +1,5 @@
 # Drug Burden Index (DBI) Calculator
-# This is the workflow and the python code that prepare medication data and calculates DBI for patients (in our case Alzheimer Disease)
+# This is the workflow and the python code that prepare medication data and calculates DBI for patients (in our case Alzheimer's Disease)
 
 Purpose
 -------
