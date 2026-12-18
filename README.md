@@ -45,19 +45,21 @@ are eligible for DBI.
 Summary of the workflow:
 ------------------------
 **1. Prepared medication records:**
-  Patient, medication, ATC code, daily dose, minimum effective dose, eligibility
+   Patient, medication, ATC code, daily dose, minimum effective dose, eligibility
 
 **2. Medication eligibility:**
-  Identify medications contributing to DBI
+   Identify medications contributing to DBI
 
 **3. Calculate medication-level DBI:**
    $DBI_i=\frac{D_i}{D_i+\delta_i}$
 
 **4. Calculate patient-level DBI:**
-  $DBI_{\mathrm{patient}}=\sum_i DBI_i$
-----------------------------------------
+   $DBI_{\mathrm{patient}}=\sum_i DBI_i$
+   
 **5. DBI outcomes:**
-  Maximum, mean, minimum DBI; exposure categories; patient-level summaries and quality-control reports
--------------------
-Author: H. Pirnejad
--------------------
+   Maximum, mean, minimum DBI, exposure categories, patient-level summaries and quality-control reports
+   
+--------------------
+**Author:** 
+H. Pirnejad
+-----------------------
