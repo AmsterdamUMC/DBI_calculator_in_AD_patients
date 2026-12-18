@@ -41,9 +41,9 @@ defined using an appropriate, documented reference source.
 This module does not independently determine which medications
 are eligible for DBI.
 
---------------------
-Summary:
---------
+------------------------
+Summary of the workflow:
+------------------------
 **1. Prepared medication records:**
   Patient, medication, ATC code, daily dose, minimum effective dose, eligibility
 
