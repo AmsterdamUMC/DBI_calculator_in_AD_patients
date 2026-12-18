@@ -55,7 +55,7 @@ Summary of the workflow:
 
 **4. Calculate patient-level DBI:**
   $DBI_{\mathrm{patient}}=\sum_i DBI_i$
-
+----------------------------------------
 **5. DBI outcomes:**
   Maximum, mean, minimum DBI; exposure categories; patient-level summaries and quality-control reports
 -------------------
